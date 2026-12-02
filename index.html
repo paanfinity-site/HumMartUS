@@ -278,6 +278,9 @@
 
     /* ===== ORDER HISTORY ===== */
     .orders-empty { text-align: center; color: var(--muted); padding: 24px 8px; }
+    .orders-filter { display: flex; gap: 12px; flex-wrap: wrap; }
+    .orders-filter .form-group { flex: 1 1 180px; margin-bottom: 10px; }
+    .orders-count { color: var(--muted); font-size: 15px; margin: 0 0 12px; }
     .order-card { border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
     .order-card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
     .order-card-num { font-family: var(--display); font-weight: 700; font-size: 19px; }
@@ -582,6 +585,22 @@
 
       <!-- Order history -->
       <div id="pOrders" hidden>
+        <div class="orders-filter" id="ordersFilterBar" hidden>
+          <div class="form-group">
+            <label for="ordersFilter">Show</label>
+            <select id="ordersFilter">
+              <option value="last3">Last 3 orders</option>
+              <option value="3m">Last 3 months</option>
+              <option value="6m">Last 6 months</option>
+              <option value="month">By month</option>
+            </select>
+          </div>
+          <div class="form-group" id="ordersMonthWrap" hidden>
+            <label for="ordersMonth">Month</label>
+            <select id="ordersMonth"></select>
+          </div>
+        </div>
+        <div class="orders-count" id="ordersCount" hidden></div>
         <div id="ordersList"></div>
         <button type="button" class="back-cart-button" id="ordersBack">← Back to My Account</button>
         <button type="button" class="back-cart-button" id="ordersShop">Continue Shopping</button>
@@ -1673,13 +1692,101 @@
     return '';
   }
 
+  /* ---- My Orders filter: shows the last 3 orders first; the customer can switch to the last 3 months, 6 months or one month ---- */
+  let allOrders = [];
+  const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const MONTH_ABBR = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+  /** When the order was placed, in milliseconds (0 if it cannot be worked out). */
+  function orderTime(o) {
+    if (typeof o.timestamp === 'number' && o.timestamp > 0) return o.timestamp;
+    const t = Date.parse(o.date);
+    return isNaN(t) ? 0 : t;
+  }
+
+  /** 'YYYY-MM' of the order, taken from the date shown on the order card so the two always agree. */
+  function orderMonthKey(o) {
+    const m = /^([A-Za-z]{3})[a-z]*\.? +\d{1,2}, +(\d{4})/.exec(String(o.date || ''));
+    if (m) {
+      const i = MONTH_ABBR.indexOf(m[1].toLowerCase());
+      if (i >= 0) return m[2] + '-' + String(i + 1).padStart(2, '0');
+    }
+    const t = orderTime(o);
+    if (!t) return '';
+    const d = new Date(t);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  }
+
+  function monthLabel(key) {
+    const p = key.split('-');
+    return MONTH_NAMES[Number(p[1]) - 1] + ' ' + p[0];
+  }
+
+  function monthsAgo(n) {
+    const d = new Date();
+    d.setMonth(d.getMonth() - n);
+    return d.getTime();
+  }
+
+  function onOrdersLoaded(orders) {
+    allOrders = Array.isArray(orders) ? orders : [];
+    const bar = $('ordersFilterBar');
+    if (!allOrders.length) {
+      bar.hidden = true;
+      renderOrders([]);
+      return;
+    }
+    // Months that have orders, newest first, with how many orders each
+    const counts = {};
+    allOrders.forEach(o => { const k = orderMonthKey(o); if (k) counts[k] = (counts[k] || 0) + 1; });
+    const sel = $('ordersMonth');
+    clear(sel);
+    Object.keys(counts).sort().reverse().forEach(k => {
+      const opt = document.createElement('option');
+      opt.value = k;
+      opt.textContent = monthLabel(k) + ' (' + counts[k] + ')';
+      sel.appendChild(opt);
+    });
+    $('ordersFilter').value = 'last3';       // by default only the last 3 orders are shown
+    $('ordersMonthWrap').hidden = true;
+    bar.hidden = false;
+    applyOrderFilter();
+  }
+
+  function applyOrderFilter() {
+    const f = $('ordersFilter').value;
+    $('ordersMonthWrap').hidden = f !== 'month';
+    let list = allOrders, empty = 'No orders found.';
+    if (f === 'last3') {
+      list = allOrders.slice(0, 3);
+    } else if (f === '3m' || f === '6m') {
+      const months = f === '3m' ? 3 : 6;
+      const cutoff = monthsAgo(months);
+      list = allOrders.filter(o => orderTime(o) >= cutoff);
+      empty = 'No orders in the last ' + months + ' months.';
+    } else if (f === 'month') {
+      const key = $('ordersMonth').value;
+      list = allOrders.filter(o => orderMonthKey(o) === key);
+      empty = 'No orders in ' + (key ? monthLabel(key) : 'this month') + '.';
+    }
+    const count = $('ordersCount');
+    count.hidden = false;
+    count.textContent = list.length
+      ? 'Showing ' + list.length + ' of ' + allOrders.length + (allOrders.length === 1 ? ' order' : ' orders') +
+        (f === 'last3' && allOrders.length > 3 ? '. Use the filter to see older orders.' : '.')
+      : '';
+    renderOrders(list, empty);
+  }
+
   function loadOrders() {
     const box = $('ordersList');
     clear(box);
+    $('ordersFilterBar').hidden = true;
+    $('ordersCount').hidden = true;
     if (!user || !user.token) { showPanel('pLogin'); return; }
     box.appendChild(el('div', 'orders-empty', 'Loading your orders...'));
     google.script.run
-      .withSuccessHandler(renderOrders)
+      .withSuccessHandler(onOrdersLoaded)
       .withFailureHandler(err => {
         clear(box);
         const msg = errText(err, 'Could not load your orders. Please try again.');
@@ -1694,11 +1801,11 @@
       .getMyOrders(user.token);
   }
 
-  function renderOrders(orders) {
+  function renderOrders(orders, emptyText) {
     const box = $('ordersList');
     clear(box);
     if (!orders || !orders.length) {
-      box.appendChild(el('div', 'orders-empty', 'No orders yet. Orders you place while logged in will appear here.'));
+      box.appendChild(el('div', 'orders-empty', emptyText || 'No orders yet. Orders you place while logged in will appear here.'));
       return;
     }
     orders.forEach(o => {
@@ -2184,6 +2291,8 @@
 
     $('acctShop').addEventListener('click', showShop);
     $('acctOrders').addEventListener('click', () => showPanel('pOrders'));
+    $('ordersFilter').addEventListener('change', applyOrderFilter);
+    $('ordersMonth').addEventListener('change', applyOrderFilter);
     $('ordersBack').addEventListener('click', () => showPanel('pAccount'));
     $('ordersShop').addEventListener('click', showShop);
     $('viewOrdersBtn').addEventListener('click', () => showPanel('pOrders'));
