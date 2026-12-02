@@ -195,6 +195,37 @@
     button.add { margin-top: auto; }
     button.add:hover { background: var(--gold-2); }
     button.add:disabled { background: #D5DBD8; color: #7a867f; cursor: not-allowed; }
+    .product-media.clickable { cursor: pointer; }
+    .product h3.clickable { cursor: pointer; }
+    .product h3.clickable:hover { text-decoration: underline; }
+    .details-link { align-self: flex-start; border: none; background: none; padding: 2px 0; margin: 0 0 4px; color: var(--green); font-size: 14px; font-weight: 600; text-decoration: underline; cursor: pointer; }
+
+    /* ===== PRODUCT DETAILS POPUP ===== */
+    .modal { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 12px; }
+    .modal-backdrop { position: absolute; inset: 0; background: rgba(28, 27, 27, .55); }
+    .modal-card {
+      position: relative; background: var(--paper); border-radius: var(--r-card); width: 100%; max-width: 780px;
+      max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; padding: 16px;
+      display: grid; grid-template-columns: 1fr; gap: 14px; box-shadow: 0 12px 40px rgba(0, 0, 0, .3);
+    }
+    .modal-close {
+      position: absolute; top: 8px; right: 8px; z-index: 2; width: 40px; height: 40px; border-radius: 50%;
+      border: 1px solid var(--line); background: var(--paper); font-size: 26px; line-height: 1; cursor: pointer; padding: 0;
+    }
+    .modal-close:hover { border-color: var(--green); }
+    .pm-media { margin-bottom: 0; }
+    .pm-img { display: block; width: 100%; aspect-ratio: 1 / 1; max-height: 42vh; object-fit: contain; }
+    .pm-img.placeholder { display: flex; align-items: center; justify-content: center; font-size: 64px; color: #b9c4be; }
+    .pm-body h2 { margin: 0 44px 4px 0; font-size: 24px; line-height: 1.2; overflow-wrap: anywhere; }
+    .pm-meta { color: var(--muted); font-size: 16px; margin-bottom: 8px; }
+    .pm-desc { white-space: pre-line; overflow-wrap: anywhere; font-size: 16px; line-height: 1.5; margin: 0 0 10px; }
+    .pm-incart { color: var(--ok); font-weight: 600; font-size: 15px; margin-bottom: 8px; }
+    .pm-body button.add { margin-top: 8px; padding: 13px; font-size: 17px; }
+    @media (min-width: 720px) {
+      .modal-card { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; padding: 22px; }
+      .pm-img { max-height: 60vh; }
+    }
+
     .loading, .load-error { text-align: center; padding: 40px; grid-column: 1 / -1; color: var(--muted); }
     .retry-btn { margin-top: 10px; padding: 10px 18px; border: none; border-radius: var(--r-ctl); background: var(--green); color: #fff; cursor: pointer; }
 
@@ -724,6 +755,24 @@
     <div class="footer-bottom">&copy; <span id="ftYear"></span> <span id="ftName">HumMartUS</span></div>
   </footer>
 
+  <!-- Product details popup -->
+  <div id="productModal" class="modal" hidden>
+    <div class="modal-backdrop" id="pmBackdrop"></div>
+    <div class="modal-card" id="pmCard" role="dialog" aria-modal="true" aria-labelledby="pmName">
+      <button type="button" class="modal-close" id="pmClose" aria-label="Close">×</button>
+      <div class="product-media pm-media" id="pmMedia"></div>
+      <div class="pm-body">
+        <h2 id="pmName"></h2>
+        <div class="pm-meta" id="pmMeta" hidden></div>
+        <div class="pm-desc" id="pmDesc" hidden></div>
+        <div class="price" id="pmPrice"></div>
+        <div class="stock" id="pmStock"></div>
+        <div class="pm-incart" id="pmInCart" hidden></div>
+        <button type="button" class="add" id="pmAdd">Add to Cart</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -858,12 +907,12 @@
     return d.slice(0, 10);
   }
 
-  function imageSrc(url) {
+  function imageSrc(url, size) {
     url = String(url || '').trim();
     if (!url) return '';
     const m = url.match(/drive\.google\.com\/file\/d\/([\w-]+)/) ||
               url.match(/drive\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=([\w-]+)/);
-    if (m) return 'https://drive.google.com/thumbnail?id=' + m[1] + '&sz=w400';
+    if (m) return 'https://drive.google.com/thumbnail?id=' + m[1] + '&sz=w' + (size || 400);
     if (/^https?:\/\//i.test(url)) return url;
     // A file kept in this site's own images folder, e.g. images/rice.jpg
     if (/^[\w\-. \/]+\.(?:jpe?g|png|webp|gif|avif)$/i.test(url) && url.indexOf('..') === -1) return encodeURI(url.replace(/^\/+/, ''));
@@ -1201,12 +1250,29 @@
     }
     if ((Number(p.quantity) || 0) <= 0) media.appendChild(el('span', 'badge badge-out', 'Sold out'));
     else if (onSale(p)) media.appendChild(el('span', 'badge badge-sale', 'Sale'));
+    media.classList.add('clickable');
+    media.setAttribute('role', 'button');
+    media.tabIndex = 0;
+    media.setAttribute('aria-label', 'View details: ' + p.name);
+    media.addEventListener('click', () => openProductModal(String(p.sku), media));
+    media.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openProductModal(String(p.sku), media); }
+    });
     card.appendChild(media);
 
-    card.appendChild(el('h3', null, p.name));
+    const title = el('h3', 'clickable', p.name);
+    title.addEventListener('click', () => openProductModal(String(p.sku), title));
+    card.appendChild(title);
     if (p.brand) card.appendChild(el('div', 'brand-line', p.brand));
     if (p.size) card.appendChild(el('div', 'size-line', p.size));
-    if (p.description) card.appendChild(el('div', 'product-desc', p.description));
+    if (p.description) {
+      card.appendChild(el('div', 'product-desc', p.description));
+      const more = el('button', 'details-link', 'Details');
+      more.type = 'button';
+      more.setAttribute('aria-label', 'View details for ' + p.name);
+      more.addEventListener('click', () => openProductModal(String(p.sku), more));
+      card.appendChild(more);
+    }
 
     const price = el('div', 'price');
     if (onSale(p)) {
@@ -1346,6 +1412,103 @@
       else if (cart[sku] > max) { cart[sku] = max; changed = true; }
     });
     if (changed) { saveCart(); toast('Your cart was updated to match current stock.'); }
+  }
+
+  /* ===========================================================
+     PRODUCT DETAILS POPUP
+     Opens from the photo, the name or the Details link. Back (or Esc, the X, or a tap outside) closes it.
+     =========================================================== */
+  let modalOpen = false;       // the popup is showing
+  let modalPushed = false;     // we added a history entry for it (so the Back button closes it)
+  let modalSku = null;
+  let modalOpener = null;
+  let modalBodyOverflow = '';
+
+  function refreshModalCart() {
+    const p = productsBySku[modalSku];
+    if (!p) return;
+    const n = cart[modalSku] || 0;
+    const line = $('pmInCart');
+    line.hidden = n <= 0;
+    line.textContent = n > 0 ? 'In your cart: ' + n : '';
+  }
+
+  function openProductModal(sku, opener) {
+    const p = productsBySku[sku];
+    if (!p) return;
+    modalSku = sku;
+    modalOpener = opener || document.activeElement;
+
+    const media = $('pmMedia');
+    clear(media);
+    const src = imageSrc(p.imageUrl, 800);
+    if (src) {
+      const img = document.createElement('img');
+      img.className = 'pm-img';
+      img.alt = p.name;
+      img.decoding = 'async';
+      img.referrerPolicy = 'no-referrer';
+      img.addEventListener('error', () => img.replaceWith(el('div', 'pm-img placeholder', '🛒')));
+      img.src = src;
+      media.appendChild(img);
+    } else {
+      media.appendChild(el('div', 'pm-img placeholder', '🛒'));
+    }
+    const qty = Number(p.quantity) || 0;
+    if (qty <= 0) media.appendChild(el('span', 'badge badge-out', 'Sold out'));
+    else if (onSale(p)) media.appendChild(el('span', 'badge badge-sale', 'Sale'));
+
+    $('pmName').textContent = p.name;
+    const meta = [p.brand, p.size].filter(Boolean).join(' · ');
+    $('pmMeta').textContent = meta;
+    $('pmMeta').hidden = !meta;
+    $('pmDesc').textContent = p.description || '';
+    $('pmDesc').hidden = !p.description;
+
+    const price = $('pmPrice');
+    clear(price);
+    if (onSale(p)) {
+      price.appendChild(el('span', 'old-price', money(p.price)));
+      price.appendChild(document.createTextNode(money(unitPrice(p))));
+    } else {
+      price.textContent = money(unitPrice(p));
+    }
+    let stockClass = 'out-stock', stockText = 'Out of Stock';
+    if (qty > 5) { stockClass = 'in-stock'; stockText = '● In Stock'; }
+    else if (qty > 0) { stockClass = 'low-stock'; stockText = 'Only ' + qty + ' left'; }
+    $('pmStock').className = 'stock ' + stockClass;
+    $('pmStock').textContent = stockText;
+
+    const add = $('pmAdd');
+    add.textContent = qty > 0 ? 'Add to Cart' : 'Out of Stock';
+    add.disabled = qty <= 0;
+    refreshModalCart();
+
+    $('pmCard').scrollTop = 0;
+    $('productModal').hidden = false;
+    modalBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    modalOpen = true;
+
+    // One history entry, so the phone's Back button closes the popup instead of leaving the screen
+    const before = navIndex;
+    pushNav({ s: 'shop' });
+    modalPushed = navIndex > before;
+    $('pmClose').focus();
+  }
+
+  function closeProductModal(fromBackButton) {
+    if (!modalOpen) return;
+    modalOpen = false;
+    $('productModal').hidden = true;
+    document.body.style.overflow = modalBodyOverflow;
+    if (modalPushed) {
+      modalPushed = false;
+      if (!fromBackButton) { navIndex -= 1; try { history.back(); } catch (e) {} }   // remove our history entry
+    }
+    const back = modalOpener;
+    modalOpener = null; modalSku = null;
+    if (back && back.focus && document.contains(back)) { try { back.focus({ preventScroll: true }); } catch (e) {} }
   }
 
   function addToCart(sku) {
@@ -1580,6 +1743,7 @@
   const AUTH_PANELS = ['pChoose', 'pRegister', 'pLogin', 'pForgot', 'pReset'];
 
   function onPopState(e) {
+    if (modalOpen) closeProductModal(true);
     const s = e.state && e.state.s ? e.state : { s: 'shop', id: null, i: 0 };
     const previousIndex = navIndex;
     navIndex = s.i || 0;
@@ -2291,6 +2455,21 @@
 
     $('acctShop').addEventListener('click', showShop);
     $('acctOrders').addEventListener('click', () => showPanel('pOrders'));
+    $('pmClose').addEventListener('click', () => closeProductModal(false));
+    $('pmBackdrop').addEventListener('click', () => closeProductModal(false));
+    $('pmAdd').addEventListener('click', () => { if (modalSku) { addToCart(modalSku); refreshModalCart(); } });
+    document.addEventListener('keydown', e => {
+      if (!modalOpen) return;
+      if (e.key === 'Escape') { e.preventDefault(); closeProductModal(false); return; }
+      if (e.key === 'Tab') {                      // keep keyboard focus inside the popup
+        const f = Array.prototype.filter.call($('pmCard').querySelectorAll('button'), b => !b.disabled);
+        if (!f.length) return;
+        const first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+        else if (!$('pmCard').contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+      }
+    });
     $('ordersFilter').addEventListener('change', applyOrderFilter);
     $('ordersMonth').addEventListener('change', applyOrderFilter);
     $('ordersBack').addEventListener('click', () => showPanel('pAccount'));
